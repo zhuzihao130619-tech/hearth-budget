@@ -168,6 +168,43 @@ input[type="checkbox"] { width: auto; }
 }
 .notice p { margin: 0; }
 
+/* Hero KPI card: the money still safe to spend */
+.stat.hero { background: #eaf4ec; border-color: #9dc89f; }
+.stat.hero .label { color: var(--green); }
+
+/* Budgets page: dark green summary bar */
+.plan-bar {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px;
+  background: var(--green); color: #fff; border-radius: var(--radius);
+  padding: 16px 20px; margin-bottom: 20px; box-shadow: var(--shadow);
+}
+.plan-bar .pb-label { margin: 0; font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.85; }
+.plan-bar .pb-value { margin: 2px 0 0; font-size: 1.35rem; font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; }
+
+/* 50/30/20 plan page */
+.verdict { background: #fdf3e3; border: 1px solid #f0d3a8; border-radius: 10px; padding: 14px 16px; margin-bottom: 20px; }
+.verdict p { margin: 0 0 6px; }
+.verdict p:last-child { margin-bottom: 0; }
+.plan-group h3 { display: flex; justify-content: space-between; gap: 10px; }
+.plan-group h3 span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.plan-track { position: relative; height: 14px; background: #ece7db; border-radius: 999px; margin: 10px 0 6px; }
+.plan-track .fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--green); border-radius: 999px; }
+.plan-track .fill.over { background: var(--red); }
+.plan-track .tick { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #1f2937; }
+
+/* Bills + goals */
+.pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 0.82rem; font-weight: 700; }
+.pill.paid { background: var(--green-soft); color: var(--green); }
+.pill.due { background: var(--amber-soft); color: var(--amber); }
+.bill-list { list-style: none; margin: 0; padding: 0; }
+.bill-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 0.95rem; }
+.bill-list li:last-child { border-bottom: 0; }
+.bill-list .amt { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.goal-row { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.goal-row:last-child { border-bottom: 0; }
+.goal-head { display: flex; justify-content: space-between; gap: 12px; font-size: 0.95rem; margin-bottom: 6px; }
+.goal-head span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
 /* Footer */
 .site-footer { border-top: 1px solid var(--line); background: #efece4; }
 .footer-inner { max-width: 1100px; margin: 0 auto; padding: 22px 20px 30px; color: var(--muted); font-size: 0.9rem; }
@@ -192,4 +229,7 @@ input[type="checkbox"] { width: auto; }
   .topbar-inner { gap: 12px; }
   .topbar nav a { padding: 6px 9px; }
   th, td { padding: 8px 5px; }
+  .plan-bar { grid-template-columns: 1fr 1fr; padding: 14px 16px; }
+  .plan-bar .pb-value { font-size: 1.15rem; }
+  .bill-list li { flex-direction: column; gap: 2px; }
 }

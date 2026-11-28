@@ -29,6 +29,8 @@
     var hash = (window.location.hash || '#/').replace(/^#\/?/, '');
     if (hash === 'transactions') return 'transactions';
     if (hash === 'budgets') return 'budgets';
+    if (hash === 'plan') return 'plan';
+    if (hash === 'bills') return 'bills';
     if (hash === 'reports') return 'reports';
     return 'dashboard';
   }
@@ -47,6 +49,8 @@
     try {
       if (route === 'transactions') V.renderTransactions(main, currentMonth);
       else if (route === 'budgets') V.renderBudgets(main, currentMonth);
+      else if (route === 'plan') V.renderPlan(main, currentMonth);
+      else if (route === 'bills') V.renderBills(main, currentMonth);
       else if (route === 'reports') V.renderReports(main, currentMonth);
       else V.renderDashboard(main, currentMonth);
     } catch (err) {

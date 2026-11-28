@@ -36,20 +36,83 @@
 
   function summaryCards(monthId) {
     var s = D.summary(monthId);
+    var spentPct = s.income > 0 ? (s.expenses / s.income * 100) : 0;
+    var leftPct = s.income > 0 ? (s.balance / s.income * 100) : 0;
     return '<section class="summary" aria-label="Monthly summary">' +
       '<div class="stat"><p class="label">Income</p>' +
       '<p class="value pos">' + D.fmt(s.income) + '</p>' +
       '<p class="sub">Money in, ' + esc(D.monthLabel(monthId)) + '</p></div>' +
       '<div class="stat"><p class="label">Expenses</p>' +
       '<p class="value">' + D.fmt(s.expenses) + '</p>' +
-      '<p class="sub">Spending, not counting savings</p></div>' +
+      '<p class="sub">' + spentPct.toFixed(0) + '% of income spent</p></div>' +
       '<div class="stat"><p class="label">To savings</p>' +
       '<p class="value">' + D.fmt(s.savings) + '</p>' +
       '<p class="sub">' + s.savingsRate.toFixed(1) + '% of income saved</p></div>' +
-      '<div class="stat"><p class="label">Left over</p>' +
+      '<div class="stat hero"><p class="label">Left to spend</p>' +
       '<p class="value ' + (s.balance < 0 ? 'neg' : 'pos') + '">' + D.fmt(s.balance) + '</p>' +
-      '<p class="sub">Income minus spending and savings</p></div>' +
+      '<p class="sub">Safe to spend — ' + leftPct.toFixed(0) + '% of income still unspent</p></div>' +
       '</section>';
+  }
+
+  /* One budget card's ratio and its plain-language note, shared by the
+   * Budgets page render and the in-place update when a target is edited. */
+  function budgetNote(c, spent, budget) {
+    var ratio = budget > 0 ? spent / budget : 0;
+    var remain = budget - spent;
+    var note = c.id === 'savings'
+      ? (remain >= 0 ? D.fmt(remain) + ' to go to reach the goal' : D.fmt(-remain) + ' past the goal — nice work')
+      : (remain >= 0 ? D.fmt(remain) + ' left' : D.fmt(-remain) + ' over budget');
+    return { ratio: ratio, note: note };
+  }
+
+  /* Patch the Budgets page in place after a target is edited: the edited
+   * card, the top summary bar, and the totals notice. Text and widths only
+   * — no nodes are replaced, so a Save click that follows a blur is safe. */
+  function patchBudgetSummary(root, monthId) {
+    var s = D.summary(monthId);
+    var budgets = D.getBudgets();
+    var assigned = 0, spent = 0;
+    D.categories.forEach(function (c) {
+      assigned += budgets[c.id] || 0;
+      spent += (c.id === 'savings' ? s.savings : (s.byCategory[c.id] || 0));
+    });
+    var el;
+    if ((el = root.querySelector('#pb-assigned'))) el.textContent = D.fmt(assigned);
+    if ((el = root.querySelector('#pb-left'))) el.textContent = D.fmt(s.income - assigned);
+    if ((el = root.querySelector('#pb-rate'))) el.textContent = s.savingsRate.toFixed(1) + '%';
+    if ((el = root.querySelector('#budget-notice-text'))) {
+      el.innerHTML = '<strong>' + D.fmt(spent) + ' of ' + D.fmt(assigned) +
+        ' planned.</strong> That is ' + (assigned ? Math.round(spent / assigned * 100) : 0) +
+        '% of the month\u2019s plan, savings included.';
+    }
+  }
+
+  function patchBudgetCard(root, monthId, catId) {
+    var s = D.summary(monthId);
+    var budgets = D.getBudgets();
+    var c = D.categoryById(catId);
+    var spent = catId === 'savings' ? s.savings : (s.byCategory[catId] || 0);
+    var budget = budgets[catId] || 0;
+    var n = budgetNote(c, spent, budget);
+    var input = root.querySelector('#bud-' + catId);
+    if (!input) return;
+    var card = input.closest('.budget-card');
+    if (!card) return;
+    var pct = card.querySelector('h3 span:last-child');
+    if (pct) pct.textContent = Math.round(n.ratio * 100) + '%';
+    var line = card.querySelector('.spent-line');
+    if (line) {
+      line.innerHTML = '<strong>' + D.fmt(spent) + '</strong> of ' + D.fmt(budget) +
+        ' planned · ' + n.note;
+    }
+    var bar = card.querySelector('.bar');
+    if (bar) {
+      bar.className = 'bar' + (n.ratio > 1 ? ' over' : (n.ratio > 0.85 ? ' warn' : ''));
+      var fill = bar.querySelector('span');
+      if (fill) fill.style.width = Math.min(100, n.ratio * 100).toFixed(1) + '%';
+    }
+    card.classList.toggle('over', n.ratio > 1 && catId !== 'savings');
+    patchBudgetSummary(root, monthId);
   }
 
   function budgetRows(monthId, limit) {
@@ -201,11 +264,24 @@
     }).join('');
     var recent = D.transactionsFor(monthId).slice(0, 6);
     var savingsBar = D.getBudgets().savings || 0;
+    var bills = D.billsFor(monthId);
+    var billsTotal = bills.reduce(function (sum, b) { return sum + b.amount; }, 0);
+    var nextMonth = bills.length ? D.monthLabel(bills[0].nextDue.slice(0, 7)) : '';
+    var billsHtml = bills.map(function (b) {
+      return '<li><span>' + esc(b.name) + '</span>' +
+        '<span class="amt">' + D.fmt(b.amount) + ' · due ' + esc(D.fmtDate(b.nextDue)) +
+        ' <span class="pill ' + (b.paid ? 'paid' : 'due') + '">' + (b.paid ? 'Paid' : 'Due') + '</span></span></li>';
+    }).join('');
+    var goalsHtml = D.goals.map(function (g) {
+      var pct = Math.round(g.saved / g.target * 100);
+      return '<div class="goal-row"><div class="goal-head"><span>' + esc(g.name) + '</span>' +
+        '<span>' + D.fmt(g.saved) + ' of ' + D.fmt(g.target) + ' · ' + pct + '%</span></div>' +
+        '<div class="bar"><span style="width:' + pct + '%"></span></div></div>';
+    }).join('');
 
     root.innerHTML =
-      '<div class="page-head"><h1>Good evening, Hart household</h1>' +
-      '<p>Here is ' + esc(D.monthLabel(monthId)) + ' at a glance: what came in, what went out, ' +
-      'and how each budget is holding up.</p></div>' +
+      '<div class="page-head"><h1>Your ' + esc(D.monthLabel(monthId)) + ' money, at a glance</h1>' +
+      '<p>What came in, what went out, what is still safe to spend — and how each budget is holding up.</p></div>' +
       summaryCards(monthId) +
       '<div class="grid-2">' +
       '<section class="card"><h2>Where the money went</h2>' +
@@ -214,6 +290,16 @@
       '<p class="small muted">Total spending ' + D.fmt(s.expenses) + ' — rent is the biggest slice, as usual.</p></section>' +
       '<section class="card"><h2>Budgets to watch</h2>' + budgetRows(monthId, 4) +
       '<p style="margin:14px 0 0"><a href="#/budgets">See all budgets →</a></p></section>' +
+      '</div>' +
+      '<div class="grid-2">' +
+      '<section class="card"><h2>Bills due soon</h2>' +
+      '<ul class="bill-list">' + billsHtml + '</ul>' +
+      '<p class="small muted">' + bills.length + ' recurring bills · ' + D.fmt(billsTotal) +
+      ' due in ' + esc(nextMonth) + '. A bill counts as paid when its payment shows up in this month\u2019s transactions.</p>' +
+      '<p style="margin:10px 0 0"><a href="#/bills">See all bills →</a></p></section>' +
+      '<section class="card"><h2>Goals in motion</h2>' + goalsHtml +
+      '<p class="small muted">Three things the household is saving toward. Progress is updated when money is set aside.</p>' +
+      '<p style="margin:10px 0 0"><a href="#/plan">See the 50/30/20 plan →</a></p></section>' +
       '</div>' +
       '<section class="card"><h2>Recent transactions</h2>' +
       '<div class="table-wrap"><table><thead><tr><th>Date</th><th>Description</th><th>Category</th><th>Account</th><th class="num">Amount</th><th class="num">Actions</th></tr></thead>' +
@@ -347,20 +433,17 @@
       totalBudget += budgets[c.id] || 0;
       totalSpent += (c.id === 'savings' ? s.savings : (s.byCategory[c.id] || 0));
     });
+    var leftToAssign = s.income - totalBudget;
     var cards = D.categories.map(function (c) {
       var spent = c.id === 'savings' ? s.savings : (s.byCategory[c.id] || 0);
       var budget = budgets[c.id] || 0;
-      var ratio = budget > 0 ? spent / budget : 0;
-      var cls = ratio > 1 ? 'over' : (ratio > 0.85 ? 'warn' : '');
-      var remain = budget - spent;
-      var note = c.id === 'savings'
-        ? (remain >= 0 ? D.fmt(remain) + ' to go to reach the goal' : D.fmt(-remain) + ' past the goal — nice work')
-        : (remain >= 0 ? D.fmt(remain) + ' left' : D.fmt(-remain) + ' over budget');
-      return '<article class="budget-card' + (ratio > 1 && c.id !== 'savings' ? ' over' : '') + '">' +
+      var n = budgetNote(c, spent, budget);
+      var cls = n.ratio > 1 ? 'over' : (n.ratio > 0.85 ? 'warn' : '');
+      return '<article class="budget-card' + (n.ratio > 1 && c.id !== 'savings' ? ' over' : '') + '">' +
         '<h3><span><span class="cat-dot" style="background:' + c.color + '"></span>' + esc(c.name) + '</span>' +
-        '<span>' + Math.round(ratio * 100) + '%</span></h3>' +
-        '<p class="spent-line"><strong>' + D.fmt(spent) + '</strong> of ' + D.fmt(budget) + ' planned · ' + note + '</p>' +
-        '<div class="bar ' + cls + '" role="img" aria-label="' + esc(c.name) + ': ' + D.fmt(spent) + ' of ' + D.fmt(budget) + '"><span style="width:' + Math.min(100, ratio * 100).toFixed(1) + '%"></span></div>' +
+        '<span>' + Math.round(n.ratio * 100) + '%</span></h3>' +
+        '<p class="spent-line"><strong>' + D.fmt(spent) + '</strong> of ' + D.fmt(budget) + ' planned · ' + n.note + '</p>' +
+        '<div class="bar ' + cls + '" role="img" aria-label="' + esc(c.name) + ': ' + D.fmt(spent) + ' of ' + D.fmt(budget) + '"><span style="width:' + Math.min(100, n.ratio * 100).toFixed(1) + '%"></span></div>' +
         '<div class="edit-row"><label for="bud-' + c.id + '">Monthly budget</label>' +
         '<input id="bud-' + c.id + '" type="number" min="0" step="1" value="' + budget + '" inputmode="decimal">' +
         '<button type="button" class="btn small" data-budget="' + c.id + '">Save</button>' +
@@ -371,11 +454,31 @@
       '<div class="page-head"><h1>Budgets</h1>' +
       '<p>Set a monthly plan for each category. Hearth compares what you actually spent in ' +
       esc(D.monthLabel(monthId)) + ' against the plan — amber means nearly there, red means over.</p></div>' +
-      '<div class="notice"><p><strong>' + D.fmt(totalSpent) + ' of ' + D.fmt(totalBudget) +
+      '<div class="plan-bar" role="group" aria-label="Budget summary">' +
+      '<div><p class="pb-label">Take-home</p><p class="pb-value" id="pb-takehome">' + D.fmt(s.income) + '</p></div>' +
+      '<div><p class="pb-label">Assigned</p><p class="pb-value" id="pb-assigned">' + D.fmt(totalBudget) + '</p></div>' +
+      '<div><p class="pb-label">Left to assign</p><p class="pb-value" id="pb-left">' + D.fmt(leftToAssign) + '</p></div>' +
+      '<div><p class="pb-label">Savings rate</p><p class="pb-value" id="pb-rate">' + s.savingsRate.toFixed(1) + '%</p></div></div>' +
+      '<div class="notice"><p id="budget-notice-text"><strong>' + D.fmt(totalSpent) + ' of ' + D.fmt(totalBudget) +
       ' planned.</strong> That is ' + (totalBudget ? Math.round(totalSpent / totalBudget * 100) : 0) +
       '% of the month\u2019s plan, savings included.</p></div>' +
       '<div class="budget-grid">' + cards + '</div>';
 
+    /* Editing a target saves as soon as the field is left (change), and the
+     * card updates in place; the Save button does the same plus a full
+     * refresh. Saving never replaces nodes, so a Save click that follows
+     * the blur is never aimed at a detached button. */
+    root.querySelectorAll('.budget-card input[type="number"]').forEach(function (input) {
+      input.addEventListener('change', function () {
+        var catId = input.id.replace(/^bud-/, '');
+        var val = Math.max(0, Math.round(parseFloat(input.value) || 0));
+        D.setBudget(catId, val);
+        input.value = val;
+        var msg = root.querySelector('[data-budget-msg="' + catId + '"]');
+        if (msg) msg.textContent = 'Saved.';
+        patchBudgetCard(root, monthId, catId);
+      });
+    });
     root.querySelectorAll('[data-budget]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var catId = btn.dataset.budget;
@@ -439,6 +542,18 @@
       insights.push('The biggest single expense was <strong>' + esc(top[0].desc) + ' (' + D.fmt(top[0].amount) + ')</strong>.');
     }
 
+    var pace = D.spendingPace(monthId);
+    var paceActual = pace.lastDay > 0 ? pace.actual[pace.lastDay - 1].cum : 0;
+    var paceIdeal = pace.planned * pace.lastDay / pace.days;
+    var paceDiff = paceActual - paceIdeal;
+    var paceText = pace.lastDay > 0
+      ? 'By ' + esc(D.fmtDate(monthId + '-' + String(pace.lastDay).padStart(2, '0'))) +
+        ', spending reached <strong>' + D.fmt(paceActual) + '</strong> — ' +
+        D.fmt(Math.abs(paceDiff)) + (paceDiff > 0 ? ' ahead of' : ' behind') +
+        ' the ideal pace of ' + D.fmt(pace.planned / pace.days) + ' a day. The ideal line spreads the month\u2019s ' +
+        D.fmt(pace.planned) + ' planned spending evenly over ' + pace.days + ' days.'
+      : 'No spending recorded yet this month.';
+
     root.innerHTML =
       '<div class="page-head"><h1>Reports</h1>' +
       '<p>Month by month, in plain numbers. Compare income with spending, see which categories eat the most, and spot the biggest single expenses.</p></div>' +
@@ -447,6 +562,9 @@
       '<section class="card chart-card"><h2>Income vs expenses</h2>' +
       '<canvas id="bars" width="640" height="300" role="img" aria-label="Bar chart comparing income and expenses by month"></canvas>' +
       '<p class="small muted">Green bars are income, red bars are spending (not counting money moved to savings).</p></section>' +
+      '<section class="card chart-card" id="pace-card"><h2>Spending pace — ' + esc(D.monthLabel(monthId)) + '</h2>' +
+      '<canvas id="pace" width="640" height="300" role="img" aria-label="Line chart of cumulative spending against the ideal daily pace"></canvas>' +
+      '<p class="small muted">' + paceText + '</p></section>' +
       '<div class="grid-2">' +
       '<section class="card"><h2>Spending by category — ' + esc(D.monthLabel(monthId)) + '</h2>' +
       '<div class="table-wrap"><table><thead><tr><th>Category</th><th class="num">Spent</th><th class="num">Share</th></tr></thead>' +
@@ -458,6 +576,83 @@
       '</div>';
 
     C.drawMonthBars(root.querySelector('#bars'), groups);
+    C.drawPaceChart(root.querySelector('#pace'), pace);
+  }
+
+  /* ---------- 50/30/20 Plan ---------- */
+  function renderPlan(root, monthId) {
+    var s = D.summary(monthId);
+    var groups = D.planGroups(monthId);
+    var verdictLines = groups.map(function (g) {
+      if (g.diff > 0) {
+        return '<p><strong>' + esc(g.name) + '</strong> is <strong>' + D.fmt(g.diff) +
+          ' over</strong> its ' + g.targetPct + '% target (' + D.fmt(g.actual) + ' of ' +
+          D.fmt(g.target) + ').</p>';
+      }
+      return '<p><strong>' + esc(g.name) + '</strong> is <strong>' + D.fmt(-g.diff) +
+        ' under</strong> its ' + g.targetPct + '% target (' + D.fmt(g.actual) + ' of ' +
+        D.fmt(g.target) + ').</p>';
+    }).join('');
+    var savings = groups[2];
+    var closing = '';
+    if (savings.diff < 0 && s.balance > 0) {
+      closing = '<p>Moving <strong>' + D.fmt(-savings.diff) + '</strong> of the <strong>' +
+        D.fmt(s.balance) + '</strong> left over to savings would hit the 20% target exactly.</p>';
+    } else if (savings.diff >= 0) {
+      closing = '<p>Savings is on target — the 20% rule is met with <strong>' + D.fmt(s.balance) +
+        '</strong> still left over.</p>';
+    }
+
+    var groupCards = groups.map(function (g) {
+      var over = g.diff > 0;
+      var detailRows = g.detail.map(function (x) {
+        return '<tr><td><span class="cat-dot" style="background:' + x.cat.color + '"></span>' +
+          esc(x.cat.name) + '</td><td class="num">' + D.fmt(x.amount) + '</td>' +
+          '<td class="num">' + (g.actual ? (x.amount / g.actual * 100).toFixed(0) : '0') + '%</td></tr>';
+      }).join('');
+      return '<section class="card plan-group"><h3><span>' + esc(g.name) + ' — ' +
+        g.pctOfIncome.toFixed(1) + '% of income</span><span>' + D.fmt(g.actual) + ' / ' +
+        D.fmt(g.target) + '</span></h3>' +
+        '<div class="plan-track" role="img" aria-label="' + esc(g.name) + ': ' + D.fmt(g.actual) +
+        ' of ' + D.fmt(g.target) + ' target"><span class="fill' + (over ? ' over' : '') +
+        '" style="width:' + Math.min(100, g.pctOfIncome).toFixed(1) + '%"></span>' +
+        '<span class="tick" style="left:' + g.targetPct + '%" title="Target ' + g.targetPct + '%"></span></div>' +
+        '<p class="small muted">Target ' + g.targetPct + '% of take-home pay · ' +
+        (over ? D.fmt(g.diff) + ' over target' : D.fmt(-g.diff) + ' under target') + '</p>' +
+        '<div class="table-wrap"><table><thead><tr><th>Category</th><th class="num">Amount</th><th class="num">Share</th></tr></thead>' +
+        '<tbody>' + detailRows + '</tbody></table></div></section>';
+    }).join('');
+
+    root.innerHTML =
+      '<div class="page-head"><h1>The 50/30/20 plan</h1>' +
+      '<p>Half of take-home pay for needs, 30% for wants, 20% for savings. The bars below show where ' +
+      esc(D.monthLabel(monthId)) + ' actually landed — the black tick is the target.</p></div>' +
+      '<div class="verdict" aria-label="Verdict"><p><strong>Verdict</strong></p>' + verdictLines + closing + '</div>' +
+      groupCards;
+  }
+
+  /* ---------- Bills ---------- */
+  function renderBills(root, monthId) {
+    var bills = D.billsFor(monthId);
+    var total = bills.reduce(function (sum, b) { return sum + b.amount; }, 0);
+    var paidCount = bills.filter(function (b) { return b.paid; }).length;
+    var nextMonth = bills.length ? D.monthLabel(bills[0].nextDue.slice(0, 7)) : '';
+    var rows = bills.map(function (b) {
+      return '<tr><td>' + esc(b.name) + '</td><td class="num">' + D.fmt(b.amount) + '</td>' +
+        '<td>' + esc(b.frequency) + '</td><td>' + esc(D.fmtDate(b.nextDue)) + '</td>' +
+        '<td><span class="pill ' + (b.paid ? 'paid' : 'due') + '">' + (b.paid ? 'Paid' : 'Due') + '</span></td></tr>';
+    }).join('');
+
+    root.innerHTML =
+      '<div class="page-head"><h1>Recurring bills</h1>' +
+      '<p>Everything the household pays on a schedule. Status comes from the ledger: a bill counts as paid when its payment shows up in ' +
+      esc(D.monthLabel(monthId)) + '\u2019s transactions.</p></div>' +
+      '<div class="notice"><p><strong>' + bills.length + ' recurring bills · ' + D.fmt(total) +
+      ' a month · ' + D.fmt(total * 12) + ' a year.</strong> ' + paidCount + ' of ' + bills.length +
+      ' were paid in ' + esc(D.monthLabel(monthId)) + '; the next round is due in ' + esc(nextMonth) + '.</p></div>' +
+      '<section class="card"><h2>All bills</h2>' +
+      '<div class="table-wrap"><table><thead><tr><th>Bill</th><th class="num">Amount</th><th>Frequency</th><th>Next due</th><th>Status</th></tr></thead>' +
+      '<tbody>' + rows + '</tbody></table></div></section>';
   }
 
   window.HearthViews = {
@@ -465,6 +660,8 @@
     renderTransactions: renderTransactions,
     renderBudgets: renderBudgets,
     renderReports: renderReports,
+    renderPlan: renderPlan,
+    renderBills: renderBills,
     esc: esc
   };
 })();

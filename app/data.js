@@ -30,6 +30,34 @@
     personal: 120, savings: 800
   };
 
+  /* 50/30/20 plan: which budget categories count as Needs, Wants, Savings. */
+  var PLAN_GROUPS = [
+    { id: 'needs', name: 'Needs', targetPct: 50, cats: ['housing', 'groceries', 'transport', 'utilities', 'health'] },
+    { id: 'wants', name: 'Wants', targetPct: 30, cats: ['dining', 'entertainment', 'clothing', 'personal'] },
+    { id: 'savings', name: 'Savings', targetPct: 20, cats: ['savings'] }
+  ];
+
+  /* Recurring bills for the Hart household. `match` ties a bill to the
+   * transaction that pays it, so the paid/due status comes from the ledger
+   * itself instead of a second source of truth. Amounts are the usual
+   * monthly amounts (November 2026 figures). */
+  var BILLS = [
+    { name: 'Rent — Maple Street apartment', amount: 1450.00, frequency: 'Monthly', day: 1, match: 'Rent' },
+    { name: 'Electric bill — City Power', amount: 86.30, frequency: 'Monthly', day: 4, match: 'Electric bill' },
+    { name: 'Internet — FiberLink', amount: 65.00, frequency: 'Monthly', day: 6, match: 'Internet' },
+    { name: 'Streaming subscription', amount: 15.99, frequency: 'Monthly', day: 6, match: 'Streaming' },
+    { name: 'Gym membership', amount: 45.00, frequency: 'Monthly', day: 12, match: 'Gym' },
+    { name: 'Mobile phone', amount: 55.00, frequency: 'Monthly', day: 20, match: 'Mobile phone' }
+  ];
+
+  /* Savings goals. Saved-to-date is demo progress, not derived from the
+   * ledger — a goal is a target the household is working toward. */
+  var GOALS = [
+    { name: 'Emergency fund', saved: 6400, target: 10000 },
+    { name: 'Rainy Day Fund', saved: 1200, target: 2000 },
+    { name: 'New car fund', saved: 850, target: 5000 }
+  ];
+
   /* Seed rows: [date, description, category, type, amount, account]
    * type: 'income' | 'expense' | 'saving'. The Hart household, Oct–Nov 2026. */
   var SEED_ROWS = [
@@ -244,6 +272,75 @@
     save();
   }
 
+  function daysInMonth(monthId) {
+    var parts = monthId.split('-');
+    return new Date(Number(parts[0]), Number(parts[1]), 0).getDate();
+  }
+
+  /* 50/30/20 split for a month, computed from the same summary the other
+   * pages use. Each group carries its actual spend, its target in dollars,
+   * the over/under difference, and a per-category breakdown. */
+  function planGroups(monthId) {
+    var s = summary(monthId);
+    return PLAN_GROUPS.map(function (g) {
+      var actual = 0;
+      var detail = g.cats.map(function (catId) {
+        var val = catId === 'savings' ? s.savings : (s.byCategory[catId] || 0);
+        actual += val;
+        return { cat: categoryById(catId), amount: val };
+      });
+      var target = s.income * g.targetPct / 100;
+      return {
+        id: g.id, name: g.name, targetPct: g.targetPct,
+        actual: actual, target: target, diff: actual - target,
+        pctOfIncome: s.income > 0 ? actual / s.income * 100 : 0,
+        detail: detail
+      };
+    });
+  }
+
+  /* Recurring bills with a paid/due status for the given month (paid when
+   * the ledger holds a matching payment) and the next due date, which is
+   * the same day of the following month. Sorted by due day. */
+  function billsFor(monthId) {
+    var list = transactionsFor(monthId);
+    var parts = monthId.split('-');
+    var year = Number(parts[0]), mon = Number(parts[1]);
+    var next = mon === 12 ? { y: year + 1, m: 1 } : { y: year, m: mon + 1 };
+    return BILLS.map(function (b) {
+      var paid = list.some(function (t) { return t.desc.indexOf(b.match) !== -1; });
+      var due = next.y + '-' + String(next.m).padStart(2, '0') + '-' +
+        String(b.day).padStart(2, '0');
+      return {
+        name: b.name, amount: b.amount, frequency: b.frequency,
+        day: b.day, paid: paid, nextDue: due
+      };
+    }).sort(function (a, b) { return a.day - b.day; });
+  }
+
+  /* Cumulative spending by day against the ideal linear pace: the month's
+   * planned spending (all budgets except savings) spread evenly over the
+   * month. `lastDay` is the last day that actually has spending. */
+  function spendingPace(monthId) {
+    var days = daysInMonth(monthId);
+    var budgets = getBudgets();
+    var planned = 0;
+    Object.keys(budgets).forEach(function (k) { if (k !== 'savings') planned += budgets[k] || 0; });
+    var byDay = {};
+    transactionsFor(monthId).forEach(function (t) {
+      if (t.type !== 'expense') return;
+      var d = Number(t.date.slice(8, 10));
+      byDay[d] = (byDay[d] || 0) + t.amount;
+    });
+    var actual = [], cum = 0, lastDay = 0;
+    for (var d = 1; d <= days; d++) {
+      cum += byDay[d] || 0;
+      if (byDay[d]) lastDay = d;
+      actual.push({ day: d, cum: Math.round(cum * 100) / 100 });
+    }
+    return { days: days, planned: planned, actual: actual, lastDay: lastDay };
+  }
+
   window.HearthData = {
     categories: CATEGORIES,
     accounts: ACCOUNTS,
@@ -265,6 +362,11 @@
     resetToSeed: resetToSeed,
     getBudgets: getBudgets,
     setBudget: setBudget,
+    goals: GOALS,
+    daysInMonth: daysInMonth,
+    planGroups: planGroups,
+    billsFor: billsFor,
+    spendingPace: spendingPace,
     categoryById: categoryById,
     fmt: fmt,
     fmtDate: fmtDate
